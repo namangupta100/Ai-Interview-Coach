@@ -227,14 +227,28 @@ _local_cache: Optional[Dict[str, Any]] = None
 def _kv_command(*args: Any) -> Any:
     """Run one Redis command over the Upstash REST API; return its `result`."""
     body = json.dumps([str(a) for a in args]).encode("utf-8")
-    req = urllib.request.Request(
-        _KV_URL,
-        data=body,
-        headers={"Authorization": f"Bearer {_KV_TOKEN}", "Content-Type": "application/json"},
-        method="POST",
+    last_exc: Optional[Exception] = None
+    # Serverless runtimes occasionally fail DNS/socket setup with transient
+    # errors such as "[Errno 16] Device or resource busy". Retry those (never
+    # HTTPError — a real response like 401 means retrying won't help).
+    for attempt in range(4):
+        req = urllib.request.Request(
+            _KV_URL.strip(),
+            data=body,
+            headers={"Authorization": f"Bearer {_KV_TOKEN.strip()}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.loads(resp.read()).get("result")
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, OSError) as exc:
+            last_exc = exc
+            time.sleep(0.25 * (2 ** attempt))  # 0.25s, 0.5s, 1s, 2s
+    raise RuntimeError(
+        f"Could not reach the user database, please try again. ({last_exc})"
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read()).get("result")
 
 
 def _local_path() -> str:
