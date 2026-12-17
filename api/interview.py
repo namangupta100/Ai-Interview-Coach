@@ -36,7 +36,7 @@ from typing import Any, Dict, List, Optional
 # Gemini, so whichever key works keeps the interview running.
 #   Groq key:   https://console.groq.com/keys
 #   Gemini key: https://aistudio.google.com/apikey
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
 # Reported by the health check only.
 MODEL = GROQ_MODEL if os.getenv("GROQ_API_KEY") else GEMINI_MODEL
@@ -68,15 +68,21 @@ def _ask_groq(prompt: str, max_tokens: int) -> str:
     key = os.getenv("GROQ_API_KEY")
     if not key:
         raise RuntimeError("GROQ_API_KEY not set")
+    payload: Dict[str, Any] = {
+        "model": GROQ_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_completion_tokens": max_tokens,
+        "temperature": 0.7,
+    }
+    if "gpt-oss" in GROQ_MODEL:
+        # Reasoning tokens count toward the limit, so keep reasoning short and
+        # leave room for it or the visible answer can come back empty.
+        payload["reasoning_effort"] = "low"
+        payload["max_completion_tokens"] = max_tokens + 1024
     data = _post_json(
         GROQ_URL,
         {"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": _UA},
-        {
-            "model": GROQ_MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens,
-            "temperature": 0.7,
-        },
+        payload,
     )
     return data["choices"][0]["message"]["content"].strip()
 
